@@ -17,28 +17,52 @@ to a target function over a specified interval.
 Edit this script to change the target function, interval, polynomial degree,
 and points where the approximation must be exact.
 
-Then run the script using: `uv run fit_polynomial.py`
+Then run the script using: `uv run polynomial_approx.py`
+
+## Configuration
+
+`f(x)`, the interval `[a, b]`, and `degree` define the approximation problem and
+are self-explanatory.
+
+`exact` is a list of points (not necessarily in `[a, b]`) where the polynomial
+must match the target function exactly. So `p(x) - f(x) = 0` for each `x` in
+`exact`. Each point in `exact` will make the max error worse, and more than
+`degree` points will cause the solver to fail.
+
+`output_range` is a tuple that optionally constrains the polynomial output range.
+This is useful when extrema of the polynomial in the interval are outside the
+range of the target function. Use `(None, None)` for no constraints, or set
+either or both of the min and max values of `f`.
+
+`num_samples` is the number of sample points in `[a, b]` used to approximate
+the "for all x" condition. More samples means a slightly better approximation
+but slower solving time.
 """
 
 import numpy as np
 import cvxpy as cp
 
+from util.approximation import Approximation, format_polynomial
+
 
 # Target function
 def f(x: np.ndarray | float) -> np.ndarray:
-    return np.cbrt(x)
+    # ((c + 0.055) / 1.055) ^ 2.4
+    return np.power((x + 0.055) / 1.055, 2.4)
 
 
-a, b = 1.0, 2.0  # interval [a, b]
-degree: int = 3  # polynomial degree
-exact = [a, b]  # points where approximation MUST be exact
+a, b = 0.04045, 1  # interval [a, b]
+degree: int = 4  # polynomial degree
+exact = []  # points where approximation MUST be exact
+output_range = (None, None)  # (min, max) for the bounds on the polynomial output
+num_samples: int = 400  # number of uniform samples in [a, b]
+
 
 # DO NOT EDIT BELOW THIS LINE
 
 
 def solve():
     # Sample points to approximate the "for all x" condition
-    num_samples: int = 400
     xs = np.linspace(a, b, num_samples)
     fxs = f(xs)
 
@@ -53,11 +77,17 @@ def solve():
     # Constraints: uniform error bound
     constraints = [pxs - fxs <= E, fxs - pxs <= E]
 
-    # Extra constraints
+    # Exact values constraints
     for x in exact:
         constraints.append(
             cp.sum([coeffs[k] * (x**k) for k in range(degree + 1)]) == f(x)
         )
+
+    # Output range constraints
+    if output_range[0] is not None:
+        constraints.append(pxs >= output_range[0])
+    if output_range[1] is not None:
+        constraints.append(pxs <= output_range[1])
 
     # Objective: minimize maximum error
     prob = cp.Problem(cp.Minimize(E), constraints)
@@ -67,30 +97,18 @@ def solve():
         print("No solution found.")
         return
 
-    print("Max error:   ", E.value)
-    print("Coefficients:", coeffs.value)
-    print("Polynomial:  ", format_polynomial(coeffs.value))
+    coeffs: np.ndarray = coeffs.value
 
+    Approximation(
+        data=None,
+        f=f,
+        approx=lambda x: sum(coeffs[k] * x**k for k in range(degree + 1)),
+        interval=(a, b),
+    ).print_error()
 
-def format_polynomial(coeffs: np.ndarray) -> str:
-    s = "p(x) = "
-    first = True
-    for k, c in enumerate(coeffs):
-        if abs(c) < 1e-8:
-            continue
-
-        if first:
-            s += f"{c:.8f}"
-            first = False
-        else:
-            s += " + " if c >= 0 else " - "
-            s += f"{abs(c):.8f}"
-
-        if k > 0:
-            s += " x"
-            if k > 1:
-                s += f"^{k}"
-    return s
+    print()
+    print("Coefficients:", coeffs)
+    print("Polynomial:  p(x) = " + format_polynomial(coeffs))
 
 
 solve()
